@@ -341,7 +341,7 @@ function renderPlaybackStaff(){
   });
 }
 function startPlayback(song){
-  stopPlayback();
+  stopPlayback();stopGame();
   if(!song){alert("재생할 음악이 없습니다.");return}
   song.notes=song.notes||[];
   ensureAudio();
@@ -352,8 +352,9 @@ function startPlayback(song){
   $("playInstrument").textContent=instrumentIcon(song.instrument)+" "+(song.instrument==="violin"?"바이올린":song.instrument==="guitar"?"기타":song.instrument==="drum"?"드럼":"피아노");
   buildLanes("playLanes");buildPlayerPiano("playPiano");
   $("playNotes").innerHTML="";
-  renderPlaybackStaff();setPlaybackView(playbackView);
+  setPlaybackView(playbackView);
   showStageOverlay("playStage","SPACE 또는\n화면 터치로 시작");
+  if(playbackView==="staff")beginPlayback();
   setTimeout(()=>$("playbackPanel").scrollIntoView({behavior:"smooth",block:"start"}),30);
 }
 function beginPlayback(){
@@ -398,10 +399,10 @@ function loadGameSongs(){
   configureGameHand();updateLeaderboard();
 }
 window.startGame=function(){
-  stopGame();
+  stopPlayback();stopGame();
   const song=$("gameSong").value===""?null:songsCache[Number($("gameSong").value)];
   if(!song){alert("플레이할 음악을 선택해주세요.");return}
-  if(!song.notes||!song.notes.length){alert("이 음악에는 플레이할 음표가 없습니다.");return}
+  if(!song.notes||!song.notes.some(n=>n.type!=="rest")){alert("이 음악에는 플레이할 음표가 없습니다.");return}
   ensureAudio();
   Object.assign(game,{song,active:true,score:0,combo:0,hits:0,misses:0,judged:0,hitNotes:new Set(),startedAt:null,countdownActive:false});
   game.totalSeconds=maxBeatOf(song)*60/(Number(song.tempo)||120)+2;
@@ -490,7 +491,8 @@ function finishGame(){
   game.active=false;
   if(game.raf)cancelAnimationFrame(game.raf);
   game.raf=null;updateGameStats();saveGameScore();
-  setTimeout(()=>alert(`플레이 종료!\n\n점수: ${game.score}\n정확도: ${$("gameAccuracy").textContent}`),50);
+  const resultText=`플레이 종료!\n\n점수: ${game.score}\n정확도: ${$("gameAccuracy").textContent}`;
+  setTimeout(()=>alert(resultText),50);
 }
 
 /* ===== 시작 트리거: 스페이스바 / 화면 터치 ===== */
@@ -535,13 +537,17 @@ async function saveGameScore(){
     updateLeaderboard();
   }catch(err){console.warn("Score save:",err)}
 }
+let leaderboardGeneration=0;
 async function updateLeaderboard(){
+  const generation=++leaderboardGeneration;
   const box=$("leaderboard"),sel=$("gameSong");
-  if(!box||!sel||!songsCache.length)return;
-  const song=songsCache[Number(sel.value)];if(!song)return;
+  if(!box||!sel)return;
+  if(!songsCache.length){box.textContent="저장된 음악 없음";return;}
+  const song=sel.value===""?null:songsCache[Number(sel.value)];if(!song){box.textContent="음악을 선택해주세요.";return;}
   if(!song.songId){box.innerHTML="이 음악에는 Firebase ID가 없습니다.";return}
   try{
     const scores=await listScores(db,song.songId);
+    if(generation!==leaderboardGeneration)return;
     if(!scores.length){box.innerHTML=`<div class="empty">아직 기록이 없습니다.</div>`;return}
     box.innerHTML="";
     scores.forEach((s,i)=>{
@@ -549,7 +555,7 @@ async function updateLeaderboard(){
       row.innerHTML=`<span><b>${i+1}위</b> · ${escapeHTML(s.nickname||"Anonymous")}</span><span>${s.score||0}점 · ${s.accuracy||0}%</span>`;
       box.appendChild(row);
     });
-  }catch(err){console.warn(err);box.innerHTML=`<div class="empty">리더보드를 불러오지 못했습니다.</div>`}
+  }catch(err){if(generation!==leaderboardGeneration)return;console.warn(err);box.innerHTML=`<div class="empty">리더보드를 불러오지 못했습니다.</div>`}
 }
 $("gameSong").addEventListener("change",()=>{stopGame();configureGameHand();updateLeaderboard()});
 
