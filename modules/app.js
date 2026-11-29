@@ -32,7 +32,7 @@ async function initFirebase(){
     setFirebaseStatus("wait","🔐 Firebase 인증 중...");
     onAuthStateChanged(auth,u=>{
       if(u){currentUser=u;authReady=true;renderSongGrid();setFirebaseStatus("ok","🟢 Firebase 연결됨")}
-      else currentUser=null;
+      else {currentUser=null;authReady=false;}
     });
     try{await signInAnonymously(auth)}
     catch(e){console.error(e);authReady=false;setFirebaseStatus("error","❌ Firebase 인증 실패")}
@@ -100,11 +100,10 @@ window.clearSelectedKeys=function(){
 
 /* ===== ADD NOTES ===== */
 function getNextInsertBeat(){
-  if(!composition.notes.length)return 0;
-  return Math.max(...composition.notes.map(n=>Number(n.start||0)+Number(n.duration||1)));
+  return composition.notes.reduce((max,n)=>Math.max(max,Number(n.start||0)+Number(n.duration||1)),0);
 }
 const sortNotes=()=>composition.notes.sort((a,b)=>(a.start-b.start)||((IDX[a.note]??0)-(IDX[b.note]??0)));
-const refreshAll=()=>{renderTimeline();renderNoteList();renderStaffEditor()};
+const refreshAll=()=>{renderTimeline();renderNoteList();};
 
 window.addSelectedNotes=function(){
   if(!selectedKeys.size){alert("피아노에서 음을 먼저 선택해주세요.");return}
@@ -168,13 +167,14 @@ function renderTimeline(){
   tl.querySelectorAll(".note-block").forEach(n=>n.remove());
   const maxBeat=Math.max(16,...composition.notes.map(i=>Number(i.start)+Number(i.duration)));
   tl.style.width=`${Math.max(1200,maxBeat*55+100)}px`;
+  const chordCounts=new Map();for(const n of composition.notes)if(n.type!=="rest")chordCounts.set(n.start,(chordCounts.get(n.start)||0)+1);
   composition.notes.forEach(item=>{
     const b=document.createElement("div");
     b.style.left=`${item.start*55}px`;
     if(item.type==="rest"){
       b.className="note-block rest";b.style.width=`${Math.max(40,item.duration*55-4)}px`;b.textContent="🤫 쉼표";
     }else{
-      const chord=composition.notes.filter(n=>n.type!=="rest"&&n.start===item.start).length>1;
+      const chord=(chordCounts.get(item.start)||0)>1;
       b.className="note-block"+(chord?" chord":"");
       b.style.top=`${260-(IDX[item.note]??0)*5}px`;
       b.style.width=`${Math.max(25,item.duration*55-4)}px`;
@@ -213,6 +213,7 @@ window.exportSong=function(){
 };
 $("importFile").addEventListener("change",e=>{
   const file=e.target.files[0];if(!file)return;
+  e.target.value="";if(file.size>2*1024*1024){alert("2MB 이하 JSON 파일을 선택해주세요.");return;}
   const reader=new FileReader();
   reader.onload=()=>{
     try{composition=normalizeSong(JSON.parse(reader.result));updateEditorForm();refreshAll();alert("음악을 가져왔습니다!")}
@@ -366,11 +367,11 @@ function beginPlayback(){
 function renderPlayback(){
   if(!playback.active||playback.startedAt===null)return;
   const song=playback.song,stage=$("playStage");
-  if(stage.clientHeight===0||stage.clientWidth===0){playback.raf=requestAnimationFrame(renderPlayback);return}
+  if(playbackView!=="staff"&&(stage.clientHeight===0||stage.clientWidth===0)){playback.raf=requestAnimationFrame(renderPlayback);return}
   const beatSec=60/(Number(song.tempo)||120);
   const elapsed=(audioContext.currentTime-playback.startedAt),beat=elapsed/beatSec;
   if(playbackView==="staff"){const c=$("playStaffCursor");if(c)c.style.left=(45+beat*70)+"px"}
-  drawNotes($("playNotes"),stage,song,beat,null);
+  if(playbackView!=="staff")drawNotes($("playNotes"),stage,song,beat,null);
   $("playTime").textContent=formatTime(elapsed);
   if(elapsed>playback.endSeconds+1){stopPlayback();return}
   playback.raf=requestAnimationFrame(renderPlayback);
@@ -398,7 +399,7 @@ function loadGameSongs(){
 }
 window.startGame=function(){
   stopGame();
-  const song=songsCache[Number($("gameSong").value)];
+  const song=$("gameSong").value===""?null:songsCache[Number($("gameSong").value)];
   if(!song){alert("플레이할 음악을 선택해주세요.");return}
   if(!song.notes||!song.notes.length){alert("이 음악에는 플레이할 음표가 없습니다.");return}
   ensureAudio();
@@ -514,7 +515,7 @@ document.addEventListener("keydown",e=>{
 
 /* ===== KEYBOARD ===== */
 document.addEventListener("keydown",e=>{
-  if(e.repeat)return;
+  if(e.repeat||e.ctrlKey||e.metaKey||e.altKey||e.target?.closest("input,textarea,select,[contenteditable]"))return;
   if(game.active){
     const note=KEYMAP[e.key.toLowerCase()];
     if(note){e.preventDefault();gameInput(note)}
