@@ -103,16 +103,16 @@ function getNextInsertBeat(){
   return composition.notes.reduce((max,n)=>Math.max(max,Number(n.start||0)+Number(n.duration||1)),0);
 }
 const sortNotes=()=>composition.notes.sort((a,b)=>(a.start-b.start)||((IDX[a.note]??0)-(IDX[b.note]??0)));
-const refreshAll=()=>{renderTimeline();renderNoteList();};
+const history=[],redo=[];function checkpoint(){history.push(JSON.stringify(composition));if(history.length>20)history.shift();redo.length=0}function travel(from,to){if(!from.length)return;stopPlayback();stopGame();to.push(JSON.stringify(composition));composition=JSON.parse(from.pop());clearSelectedKeys();updateEditorForm();refreshAll()}const refreshAll=()=>{renderTimeline();renderNoteList();redoButton.disabled=!redo.length;};const redoButton=document.createElement('button');redoButton.type='button';redoButton.className='secondary';redoButton.textContent='다시 적용';redoButton.onclick=()=>travel(redo,history);$('noteList').before(redoButton);
 
 window.addSelectedNotes=function(){
   if(!selectedKeys.size){alert("피아노에서 음을 먼저 선택해주세요.");return}
   const start=getNextInsertBeat(),duration=Number($("duration").value)||1;
   try{validateHands([...composition.notes,...[...selectedKeys].map(note=>({note,start,type:"note"}))],composition.handMode)}catch(e){alert(e.message);return}
-  [...selectedKeys].forEach(note=>composition.notes.push({id:crypto.randomUUID(),type:"note",note,start,duration}));
+  checkpoint();[...selectedKeys].forEach(note=>composition.notes.push({id:crypto.randomUUID(),type:"note",note,start,duration}));
   sortNotes();refreshAll();clearSelectedKeys();
 };
-window.addRest=function(){
+window.addRest=function(){checkpoint();
   composition.notes.push({id:crypto.randomUUID(),type:"rest",start:getNextInsertBeat(),duration:Number($("duration").value)||1});
   sortNotes();refreshAll();
 };
@@ -154,7 +154,7 @@ $("editorStaff").addEventListener("click",e=>{
   const r=$("editorStaff").getBoundingClientRect();
   const x=e.clientX-r.left-45,y=e.clientY-r.top;
   if(y<45||y>210||x<0)return;
-  const candidate={id:crypto.randomUUID(),type:"note",note:staffYToNote(y),start:Math.max(0,Math.round(x/70*2)/2),duration:Number($("duration").value)||1};try{validateHands([...composition.notes,candidate],composition.handMode)}catch(e){alert(e.message);return}composition.notes.push(candidate);
+  const candidate={id:crypto.randomUUID(),type:"note",note:staffYToNote(y),start:Math.max(0,Math.round(x/70*2)/2),duration:Number($("duration").value)||1};try{validateHands([...composition.notes,candidate],composition.handMode)}catch(e){alert(e.message);return}checkpoint();composition.notes.push(candidate);
   sortNotes();refreshAll();
 });
 
@@ -193,15 +193,15 @@ function renderNoteList(){
     const name=durationName(item.duration);
     const label=item.type==="rest"?`🤫 <b>쉼표</b> · ${item.start}박 · ${name}`:`<b>${escapeHTML(item.note||"")}</b> · ${item.start}박 · ${name}`;
     row.innerHTML=`<span>${index+1}. ${label}</span><button class="secondary">삭제</button>`;
-    row.querySelector("button").onclick=()=>{composition.notes.splice(index,1);refreshAll()};
+    row.querySelector("button").onclick=()=>{checkpoint();composition.notes.splice(index,1);refreshAll()};
     list.appendChild(row);
   });
 }
-window.undoLast=function(){if(!composition.notes.length)return;composition.notes.pop();refreshAll()};
+window.undoLast=function(){travel(history,redo)};
 window.clearComposition=function(){
   if(!composition.notes.length)return;
   if(!confirm("모든 음표를 삭제할까요?"))return;
-  composition.notes=[];refreshAll();
+  checkpoint();composition.notes=[];refreshAll();
 };
 
 /* ===== IMPORT / EXPORT ===== */
@@ -209,14 +209,14 @@ window.exportSong=function(){
   const data={version:3,...composition};
   const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:"application/json"}));
   const a=document.createElement("a");a.href=url;a.download=`${composition.title||"Formwheel_Music"}.json`;a.click();
-  URL.revokeObjectURL(url);
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
 };
 $("importFile").addEventListener("change",e=>{
   const file=e.target.files[0];if(!file)return;
   e.target.value="";if(file.size>2*1024*1024){alert("2MB 이하 JSON 파일을 선택해주세요.");return;}
   const reader=new FileReader();
   reader.onload=()=>{
-    try{composition=normalizeSong(JSON.parse(reader.result));updateEditorForm();refreshAll();alert("음악을 가져왔습니다!")}
+    try{const next=normalizeSong(JSON.parse(reader.result));if(!confirm('현재 악보를 가져온 악보로 교체할까요?'))return;checkpoint();composition=next;clearSelectedKeys();updateEditorForm();refreshAll();alert("음악을 가져왔습니다!")}
     catch(err){console.error(err);alert("JSON 파일을 읽지 못했습니다.")}
   };
   reader.readAsText(file);
@@ -281,7 +281,7 @@ function renderSongGrid(){
     <div class="toolbar"><button class="primary">▶ 재생</button><button class="secondary">🎼 제작으로 가져오기</button></div>`;
     card.querySelector(".primary").onclick=()=>startPlayback(song);
     card.querySelector(".secondary").onclick=()=>{
-      composition=normalizeSong(song);updateEditorForm();refreshAll();showScreen("create");
+      const next=normalizeSong(song);if(!confirm('현재 악보를 선택한 악보로 교체할까요?'))return;checkpoint();composition=next;clearSelectedKeys();updateEditorForm();refreshAll();showScreen("create");
     };
     grid.appendChild(card);
   });
@@ -501,7 +501,7 @@ function handleStartTrigger(){
   else if(game.active&&game.startedAt===null&&!game.countdownActive)beginGameCountdown();
 }
 document.addEventListener("keydown",e=>{
-  if(e.code!=="Space")return;
+  if(e.code!=="Space"||e.repeat||e.isComposing||e.ctrlKey||e.metaKey||e.altKey||e.target?.closest('button,a'))return;
   const t=e.target;
   if(t&&(t.tagName==="INPUT"||t.tagName==="TEXTAREA"||t.tagName==="SELECT"||t.isContentEditable))return;
   if((playback.active&&playback.startedAt===null)||(game.active&&game.startedAt===null)){
@@ -517,7 +517,7 @@ document.addEventListener("keydown",e=>{
 
 /* ===== KEYBOARD ===== */
 document.addEventListener("keydown",e=>{
-  if(e.repeat||e.ctrlKey||e.metaKey||e.altKey||e.target?.closest("input,textarea,select,[contenteditable]"))return;
+  if(e.isComposing||e.repeat||e.ctrlKey||e.metaKey||e.altKey||e.target?.closest("input,textarea,select,[contenteditable]"))return;
   if(game.active){
     const note=KEYMAP[e.key.toLowerCase()];
     if(note){e.preventDefault();gameInput(note)}
@@ -583,7 +583,7 @@ updateEditorForm();
 buildEditorPiano();
 buildPlayerPiano("playPiano");buildPlayerPiano("gamePiano");
 buildLanes("playLanes");buildLanes("gameLanes");
-renderTimeline();renderNoteList();
+refreshAll();
 initFirebase();
 document.addEventListener("visibilitychange",()=>{if(document.hidden){stopPlayback();stopGame()}});
 
